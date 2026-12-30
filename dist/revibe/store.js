@@ -55,7 +55,7 @@ export function seed(rows) {
       methods: i ? ['UPI •••• 42'] : [],
       push: true,
       mail: true,
-      email: 'demo' + i + '@example.test',
+      email: i === 0 ? 'demo@gmail.com' : 'demo' + i + '@example.test',
       mobile: '900000000' + i,
     })),
     payments: [],

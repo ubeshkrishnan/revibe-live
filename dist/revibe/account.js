@@ -61,14 +61,15 @@ const valid = (v) => /^(?:[6-9]\d{9}|[^\s@]+@[^\s@]+\.\w+)$/.test(v)
 const strong = (v) =>
   v.length >= 8 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v) && /[^\w\s]|_/.test(v)
 let challenge,
-  secret = 'Demo@123',
+  secret = 'demo@123',
   resetAllowed = false
 document.addEventListener('demo-reset', () => {
-  secret = 'Demo@123'
+  secret = 'demo@123'
   challenge = null
   resetAllowed = false
 })
-const contacts = () => [user().mobile, user().email].filter(Boolean)
+const contacts = () =>
+  [user().mobile, user().email, s.actor === 0 && user().email === 'demo0@example.test' ? 'demo@gmail.com' : ''].filter(Boolean)
 pages.login = () =>
   authPage(
     'Welcome back',
