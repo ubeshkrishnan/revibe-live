@@ -280,7 +280,7 @@ footer a {
   isolation: isolate;
   overflow: hidden;
   color: #141d25;
-  background: #c6def1 url(denim.webp) center top/cover;
+  background: #c6def1 url(denim.jpg) center top/cover;
 }
 main:has(> .hero) {
   width: 100%;
@@ -346,7 +346,7 @@ main > .hero ~ .collection {
   outline: 2px solid white;
 }
 .slide0 {
-  background-image: url(campaign.webp);
+  background-image: url(campaign.jpg);
   background-color: #efc59f;
 }
 .slide2 {
@@ -356,7 +356,7 @@ main > .hero ~ .collection {
   content: '';
   position: absolute;
   inset: 0 0 0 51%;
-  background: url(look1.webp) center 58% / cover;
+  background: url(look1.jpg) center 58% / cover;
   z-index: -1;
 }
 .hero:after {
@@ -1462,7 +1462,7 @@ dialog:has(.zoom) {
   position: relative;
   background:
     linear-gradient(transparent 52%, rgba(12, 19, 15, 0.62)),
-    url(campaign.webp) 89% top/cover;
+    url(campaign.jpg) 89% top/cover;
   height: clamp(540px, 74svh, 700px);
   max-height: 560px;
   border-radius: 22px;

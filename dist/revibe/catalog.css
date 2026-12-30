@@ -181,7 +181,7 @@ body .shop-head .bar #search {
   gap: 8px;
 }
 .hero.slide0 {
-  background: #e7dacc url(wardrobe.webp) center center/cover;
+  background: #e7dacc url(wardrobe.jpg) center center/cover;
 }
 .hero:after {
   display: none;
