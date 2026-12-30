@@ -1,6 +1,6 @@
 import icons from './icons.js'
 import { read, seed, save, catalogItems } from './store.js'
-import { now, hour, config, tick, note } from './rules.js'
+import { now, hour, tick, note } from './rules.js'
 const catalog = await fetch('./catalog.json')
   .then((r) => r.json())
   .catch(() => null)
@@ -152,15 +152,27 @@ export function render(persist = true) {
     'inbox',
     'account',
     'preferences',
+    'library',
+    'location',
   ]
-  const screen =
-    staff() && customerOnly.includes(key) ? () => pages.ops() : guest() && guarded ? pages.login : pages[key]
+  const pendingLocation = !guest() && !staff() && user().locationPending
+  const screen = pendingLocation
+    ? pages.location
+    : staff() && customerOnly.includes(key)
+      ? () => pages.ops()
+      : guest() && guarded
+        ? pages.login
+        : pages[key]
   const html = screen?.(...args) ?? empty('We couldn’t find that page.')
-  const auth = screen === pages.login || ['register', 'otp', 'forgot', 'reset', 'recovery'].includes(key)
+  const auth =
+    !pendingLocation &&
+    (screen === pages.login || ['register', 'otp', 'forgot', 'reset', 'recovery'].includes(key))
   document.body.classList.toggle('auth', auth)
-  $('#app').innerHTML = auth
-    ? pages.authFrame(html)
-    : pages.header() + `<main>${html}</main>` + pages.footer()
+  $('#app').innerHTML = pendingLocation
+    ? '<header class="location-head"><span class="logo">ReVibe</span></header><main>' + html + '</main>'
+    : auth
+      ? pages.authFrame(html)
+      : pages.header() + `<main>${html}</main>` + pages.footer()
   document.body.classList.toggle('staff', staff())
   if (persist) commit()
 }
@@ -174,26 +186,39 @@ actions.reset = () => {
 }
 actions.role = (role, id) => {
   s.role = role
-  s.actor = role === 'Seller' ? Number(id ?? s.shop) : 0
-  if (seller()) s.shop = s.actor
-  go(staff() ? 'ops' : seller() ? 'studio' : 'home', role + ' view')
+  if (role === 'Seller') {
+    s.actor = Number(id ?? s.shop)
+    s.shop = s.actor
+  } else if (role === 'Buyer') {
+    if (id != null) s.actor = Number(id)
+  } else {
+    s.actor = 0
+  }
+  const dest = staff() ? 'ops' : seller() ? 'studio' : 'home'
+  go(dest, role === 'Guest' || staff() ? role + ' view' : role + ' · ' + s.accounts[s.actor].name)
 }
 actions.clock = (n) => {
   s.offset += Number(n) * hour
   tick(s)
   go(null, 'Demo time · ' + date(now(s)))
 }
-actions.demo = () =>
+actions.demo = () => {
+  const accountRole = s.role === 'Buyer' ? 'Buyer' : 'Seller'
   modal(
     'Demo controls',
-    `<p>${date(now(s))} · ${s.role}</p><div class="wrap">${['Guest', 'Buyer', 'Support', 'Admin'].map((r) => btn('role:' + r, r)).join('')}</div><h3>Seller view</h3>${s.accounts.map((a, i) => btn('role:Seller:' + i, esc(a.name) + ' · ' + a.type, 'tile')).join('')}<h3>Advance demo time</h3><div class="wrap">${[0.1, 1, 12, 24, 72, 168, 8760].map((n) => btn('clock:' + n, n === 0.1 ? '+6 min' : n === 8760 ? '+1 year' : '+' + n + 'h')).join('')}</div><p>Use fictional details only. All payments, messages and shipments are simulated.</p>${btn('confirmReset', 'Reset demo', 'plain')}`,
+    `<p class="demo-meta">${date(now(s))} · ${s.role}${guest() || staff() ? '' : ' · ' + esc(s.accounts[s.actor].name)}</p><div class="demo-roles">${['Guest', 'Buyer', 'Support', 'Admin'].map((r) => btn('role:' + r, r, s.role === r ? 'primary' : 'secondary')).join('')}</div><h3>Switch account (${accountRole})</h3><div class="demo-sellers">${s.accounts
+      .map(
+        (a, i) =>
+          `<div class="demo-account-row${!guest() && !staff() && s.actor === i ? ' selected-tile' : ''}"><span><strong>${esc(a.name)}</strong><small>${a.type}</small></span><span class="demo-account-btns">${btn('role:Buyer:' + i, 'Buyer', s.role === 'Buyer' && s.actor === i ? 'primary' : 'secondary')}${btn('role:Seller:' + i, 'Seller', s.role === 'Seller' && s.actor === i ? 'primary' : 'secondary')}</span></div>`,
+      )
+      .join('')}</div><h3>Advance demo time</h3><div class="demo-times">${[0.1, 1, 12, 24, 72, 168, 8760].map((n) => btn('clock:' + n, n === 0.1 ? '+6 min' : n === 8760 ? '+1 year' : '+' + n + 'h', 'secondary')).join('')}</div><div class="demo-foot"><small>Use fictional details only. All payments, messages and shipments are simulated.</small>${btn('confirmReset', 'Reset demo', 'plain')}</div>`,
   )
+}
 actions.confirmReset = () =>
   modal('Clear local demo changes?', btn('reset', 'Restore sample data', 'primary'))
 export const terms = 'Illustrative amounts only. Commercial rates and providers are pending.'
 export const notify = (msg, to) => note(s, msg, to)
-export const validPin = (a) =>
-  /^[1-9]\d{5}$/.test(a.slice(-6)) && Object.hasOwn(config.zones, a.slice(-6, -3))
+export { validPin } from './city.js'
 export async function compress(file) {
   if (!file?.size || !file.type.startsWith('image/')) throw Error('Choose a photo.')
   const img = await createImageBitmap(file),

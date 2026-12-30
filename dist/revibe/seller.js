@@ -1,3 +1,4 @@
+import { departments, listingTypes } from './departments.js'
 import {
   s,
   $,
@@ -32,13 +33,14 @@ import {
   validPin,
   compress,
 } from './ui.js'
-import { config, now, hour, quote } from './rules.js'
+import { config, now, hour, sellerEstimate, validateSellerPrice } from './rules.js'
 import { addresses, conditions } from './store.js'
 
 import { purchasable } from './market.js'
 const kinds = {
-  Women: ['Dresses', 'Outerwear', 'Denim', 'Tops', 'Activewear', 'Trousers'],
-  Men: ['Shirts', 'Jackets', 'Tops', 'Trousers'],
+  ...listingTypes,
+  Women: [...listingTypes.Women, 'Outerwear', 'Denim', 'Tops', 'Activewear', 'Trousers'],
+  Men: [...listingTypes.Men, 'Shirts', 'Jackets', 'Tops', 'Trousers'],
   Footwear: ['Sneakers', 'Heels', 'Flats'],
   Bags: ['Handbags', 'Totes'],
   Accessories: ['Eyewear', 'Watches', 'Belts'],
@@ -78,8 +80,25 @@ pages.studio = (tab = 'Listings') => {
  ${s.suspended.includes(s.actor) ? panel('Selling suspended', link('help', 'Contact support')) : ''}
  ${s.debts[s.actor] ? panel('Outstanding charge', money(s.debts[s.actor]) + ' due on your next sale') : ''}
  <div class="wrap">${links.map((k) => link('studio/' + k, k, tab === k ? 'primary' : 'secondary')).join('')}${link('inbox', 'Offers', 'secondary')}${link('methods', 'Payout methods', 'secondary')}</div>
- ${tab === 'Listings' ? `<p>${link('sell', user().draft ? 'Resume draft' : '+ New listing', 'primary')}</p>${list.map((p) => panel(p.hidden ? 'Hidden' : p.state, smallItem(p) + (!p.paid && !p.blocked && p.state !== 'Closed' ? btn('edit:' + p.id, 'Edit listing') : '') + (p.report && !p.resolved ? `<p>Reported · ${esc(p.issue)}</p>` + btn('evidence:' + p.id, 'Respond with evidence') : ''))).join('')}` : tab === 'Earnings' ? earnings : ordersList(orders.filter((o) => (tab === 'Packing' ? o.status === 'Seller processing' : tab === 'Returns' ? o.reason : true)))}`,
+ ${tab === 'Listings' ? `<p>${link('sell', user().draft ? 'Resume draft' : '+ New listing', 'primary')}</p>${list.map((p) => panel(p.hidden ? 'Hidden' : p.state, smallItem(p) + (!p.paid && !p.blocked && p.state !== 'Closed' ? btn('edit:' + p.id, 'Edit listing') : '') + (canPause(p) ? btn('pauseListing:' + p.id, p.state === 'Paused' ? 'Resume listing' : 'Pause listing', 'plain') : '') + (p.report && !p.resolved ? `<p>Reported · ${esc(p.issue)}</p>` + btn('evidence:' + p.id, 'Respond with evidence') : ''))).join('')}` : tab === 'Earnings' ? earnings : ordersList(orders.filter((o) => (tab === 'Packing' ? o.status === 'Seller processing' : tab === 'Returns' ? o.reason : true)))}`,
   )
+}
+function canPause(p) {
+  return (
+    p &&
+    p.seller === s.actor &&
+    !p.hidden &&
+    !p.paid &&
+    !p.blocked &&
+    !s.suspended.includes(s.actor) &&
+    ['Active', 'Paused'].includes(p.state)
+  )
+}
+actions.pauseListing = (id) => {
+  const p = item(id)
+  if (!canPause(p)) return
+  p.state = p.state === 'Active' ? 'Paused' : 'Active'
+  go(null, p.state === 'Paused' ? 'Listing removed from shopping results' : 'Listing available again')
 }
 actions.edit = (id) => {
   user().draft = structuredClone(item(id))
@@ -101,12 +120,144 @@ forms.evidence = async (f, id) => {
   notify('Listing evidence received', 'ops/Listings')
   go(null, 'Response submitted')
 }
+const sized = (d) => ['Women', 'Men', 'Kids', 'Footwear', 'Designer'].includes(d.category)
+const clothingSizes = [
+  'XS / US 2',
+  'S / US 4-6',
+  'M / US 8-10',
+  'L / US 12-14',
+  'XL / US 16-18',
+  'XXL / US 20-22',
+  'XXXL / US 24-26',
+  '4XL / US 28-30',
+  '5XL / US 32-34',
+  '6XL / US 36-38',
+  '7XL / US 40-42',
+  '8XL / US 44-46',
+  '9XL / US 48',
+  'One size',
+]
+const shoeSizes = [
+  'UK 3',
+  'UK 4',
+  'UK 5',
+  'UK 6',
+  'UK 7',
+  'UK 8',
+  'UK 9',
+  'UK 10',
+  'UK 11',
+  'UK 12',
+  'One size',
+]
+const kidsSizes = [
+  '0-3M',
+  '3-6M',
+  '6-12M',
+  '1-2Y',
+  '2-3Y',
+  '3-4Y',
+  '4-5Y',
+  '5-6Y',
+  '6-7Y',
+  '7-8Y',
+  '8-9Y',
+  '9-10Y',
+  '10-12Y',
+  '12-14Y',
+  'One size',
+]
+const isShoe = (d) => d.category === 'Footwear' || d.group === 'Shoes' || d.kind === 'Shoes'
+const sizeOptionsFor = (d) =>
+  isShoe(d) ? shoeSizes : d.category === 'Kids' ? kidsSizes : clothingSizes
+function sizePicker(d) {
+  const label = isShoe(d) ? 'UK shoe size' : 'Size'
+  const options = sizeOptionsFor(d)
+  return `<div class="size-picker">
+    <label for="sell-size">${label}</label>
+    <div class="size-input-wrap">
+      <input id="sell-size" name="size" value="${esc(d.size || '')}" placeholder="Select a size" autocomplete="off" required aria-haspopup="listbox" aria-expanded="false" aria-controls="size-options">
+      ${icon('chevron-down', 18)}
+    </div>
+    <div class="size-menu" id="size-options" role="listbox" hidden>
+      <div class="size-tip">${icon('info', 18)}<span>Match the size to the item's label.</span></div>
+      <div class="size-grid">
+        ${options.map((size) => `<button type="button" role="option" data-do="pickSize:${esc(size)}" aria-selected="${d.size === size}" class="size-option${d.size === size ? ' selected' : ''}">${esc(size)}</button>`).join('')}
+      </div>
+    </div>
+  </div>`
+}
+function toggleSizeMenu(open) {
+  const menu = $('#size-options')
+  const field = $('#sell-size')
+  if (!menu || !field) return
+  menu.hidden = !open
+  field.setAttribute('aria-expanded', String(open))
+  field.closest('.size-picker')?.classList.toggle('open', open)
+}
+function filterSizeOptions(query) {
+  const q = query.trim().toLowerCase()
+  const buttons = [...document.querySelectorAll('#size-options .size-option')]
+  if (!buttons.length) return
+  const matches = q ? buttons.filter((b) => b.textContent.toLowerCase().includes(q)) : buttons
+  buttons.forEach((b) => {
+    b.hidden = matches.length > 0 && !matches.includes(b)
+  })
+}
+actions.pickSize = (size) => {
+  const d = draft()
+  d.size = size
+  const field = $('#sell-size')
+  if (field) {
+    field.value = size
+    const alert = field.closest('form')?.querySelector('[role=alert]')
+    if (alert) alert.textContent = ''
+  }
+  document.querySelectorAll('#size-options .size-option').forEach((b) => {
+    const selected = b.textContent === size
+    b.classList.toggle('selected', selected)
+    b.setAttribute('aria-selected', String(selected))
+    b.hidden = false
+  })
+  toggleSizeMenu(false)
+}
+document.addEventListener('click', (e) => {
+  const picker = e.target.closest('.size-picker')
+  if (!picker) return toggleSizeMenu(false)
+  if (e.target.closest('.size-input-wrap')) toggleSizeMenu(true)
+})
+document.addEventListener('focusin', (e) => {
+  if (e.target.id === 'sell-size') {
+    filterSizeOptions('')
+    toggleSizeMenu(true)
+  } else if (!e.target.closest('.size-picker')) {
+    toggleSizeMenu(false)
+  }
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#size-options') && !$('#size-options').hidden) {
+    toggleSizeMenu(false)
+    $('#sell-size')?.focus()
+  }
+})
 function specifics(d) {
+  const groups = departments[d.category]
+  const group = groups?.find(([, label]) => label === d.group) || groups?.[0]
+  const options = group ? group[2].split('|') : kinds[d.category]
+  if (d.kind && !options.includes(d.kind)) options.push(d.kind)
   return (
-    select('kind', 'Style', kinds[d.category], d.kind) +
-    (['Bags', 'Jewellery', 'Accessories'].includes(d.category)
-      ? input('detail', d.category === 'Bags' ? 'Dimensions' : 'Material', d.detail)
-      : input('size', d.category === 'Footwear' ? 'UK shoe size' : 'Size', d.size))
+    (groups
+      ? select(
+          'group',
+          'Subcategory',
+          groups.map((g) => g[1]),
+          group[1],
+        )
+      : '') +
+    select('kind', 'Item type', options, d.kind) +
+    (sized(d)
+      ? sizePicker(d)
+      : input('detail', d.category === 'Bags' ? 'Dimensions' : 'Item details', d.detail))
   )
 }
 pages.sell = (n = '1') => {
@@ -168,20 +319,58 @@ function smallPreview(d) {
   )
 }
 function earn(price) {
-  if (!+price) return ''
-  const [q] = quote([{ price: +price, origin: draft().origin }], addresses[0])
-  return row('Estimated deductions', money(q.price - q.net)) + row('Estimated earnings', money(q.net))
+  const est = sellerEstimate(price, draft().origin, addresses[0])
+  if (!est.price)
+    return `<div class="price-hint">Suggested minimum selling price: <strong>${money(est.minPrice)}</strong></div>`
+  return (
+    row('Selling price', money(est.price)) +
+    row('Your shipping share (50%)', money(est.ship)) +
+    (est.insurance > 0 ? row('Your insurance share (50%)', money(est.insurance)) : '') +
+    row('Your platform fee share (50%)', money(est.fee)) +
+    '<hr>' +
+    row('Total estimated deductions', money(est.deductions)) +
+    `<div class="row price-earnings${est.valid ? '' : ' negative'}"><span>Estimated earnings</span><strong>${money(est.earnings)}</strong></div>` +
+    (est.valid
+      ? ''
+      : `<div class="price-error" role="alert">Your selling price must be higher than the estimated deductions. Suggested minimum: <strong>${money(est.minPrice)}</strong></div>`) +
+    '<small class="price-note">Estimated charges only. Final charges are confirmed at checkout.</small>'
+  )
 }
 document.addEventListener('input', (e) => {
   if (!e.target.closest('[data-form^="sell:"]') || e.target.type === 'file') return
   const d = draft()
+  if (e.target.name === 'group') {
+    const wasShoe = isShoe(d)
+    d.group = e.target.value
+    d.kind = departments[d.category].find((g) => g[1] === d.group)[2].split('|')[0]
+    if (wasShoe !== isShoe(d)) delete d.size
+    $('#specifics').innerHTML = specifics(d)
+    return
+  }
   d[e.target.name] = e.target.value
+  if (e.target.name === 'size') {
+    filterSizeOptions(e.target.value)
+    toggleSizeMenu(true)
+  }
   if (e.target.name === 'category') {
     delete d.size
     delete d.detail
+    d.group = departments[d.category]?.[0][1]
     d.kind = kinds[d.category][0]
     $('#specifics').innerHTML = specifics(d)
   }
+  if (e.target.name === 'price') {
+    const check = validateSellerPrice(d.price, d.origin, addresses[0])
+    e.target.toggleAttribute('aria-invalid', !!check.error)
+    const alert = e.target.closest('form')?.querySelector('[role=alert]')
+    if (alert && !check.error) alert.textContent = ''
+  }
+  if ($('#estimate')) $('#estimate').innerHTML = earn(d.price)
+})
+document.addEventListener('change', (e) => {
+  if (!e.target.closest('[data-form^="sell:"]') || !['origin', 'price'].includes(e.target.name)) return
+  const d = draft()
+  d[e.target.name] = e.target.value
   if ($('#estimate')) $('#estimate').innerHTML = earn(d.price)
 })
 document.addEventListener('change', async (e) => {
@@ -219,15 +408,30 @@ forms.sell = (f, n) => {
   delete f.photos
   Object.assign(d, f)
   if (!d.photos.length) return 'Add a photo to continue.'
+  if (+n === 3) {
+    const check = validateSellerPrice(d.price, d.origin, addresses[0])
+    if (check.error) {
+      const field = document.querySelector('[data-form="sell:3"] [name=price]')
+      if (field) {
+        field.setAttribute('aria-invalid', 'true')
+        field.focus()
+      }
+      return check.error === 'Enter a valid selling price.'
+        ? check.error
+        : `${check.error} Suggested minimum: ${money(check.minPrice)}.`
+    }
+  }
   if (+n < 4) return go('sell/' + (+n + 1))
   if (!d.title || !d.description || !d.color || !d.brand || !d.kind || !+d.price || !validPin(d.origin))
     return 'Complete the previous steps.'
+  const check = validateSellerPrice(d.price, d.origin, addresses[0])
+  if (check.error) return `${check.error} Suggested minimum: ${money(check.minPrice)}.`
   const original = item(d.id)
   if (original?.paid || original?.blocked || s.suspended.includes(s.actor)) return 'Listing locked.'
   const data = {
     ...d,
     price: +d.price,
-    size: ['Bags', 'Accessories', 'Jewellery'].includes(d.category) ? 'One size' : d.size,
+    size: sized(d) ? d.size : 'One size',
   }
   if (original) {
     const {
@@ -241,6 +445,7 @@ forms.sell = (f, n) => {
       price,
       origin,
       category,
+      group,
       kind,
       condition,
     } = data
@@ -255,6 +460,7 @@ forms.sell = (f, n) => {
       price,
       origin,
       category,
+      group,
       kind,
       condition,
     })
@@ -272,7 +478,8 @@ actions.offer = (id) => {
   )
 }
 forms.offer = (f, id) => {
-  if (!purchasable(item(id)) || item(id).state !== 'Active') return 'Unavailable'
+  const p = item(id)
+  if (!purchasable(p) || p.state !== 'Active' || p.seller === s.actor || staff()) return 'Unavailable'
   s.offers.unshift({ id: ++s.seq, item: +id, buyer: s.actor, amount: +f.amount, state: 'Pending' })
   notify('Offer received', 'inbox')
   go('inbox')

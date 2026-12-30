@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>ReVibe · Pre-loved fashion in Bengaluru</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="catalog.css" />
+    <link rel="stylesheet" href="gallery.css" />
+  </head>
+  <body>
+    <div id="offline" hidden>
+      You're offline. Saved items are still here. <button onclick="location.reload()">Retry</button>
+    </div>
+    <div id="app"><div class="skeleton"></div></div>
+    <dialog aria-label="Options"></dialog>
+    <div role="status" id="toast"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

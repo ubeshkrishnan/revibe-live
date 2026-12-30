@@ -1,3 +1,4 @@
+import { areas, areaOptions, validPin } from './city.js'
 import {
   s,
   dialog,
@@ -22,7 +23,6 @@ import {
   modal,
   go,
   notify,
-  validPin,
 } from './ui.js'
 import { config, now } from './rules.js'
 import { addresses, types } from './store.js'
@@ -79,16 +79,92 @@ pages.login = () =>
        <div class="auth-switch">New to ReVibe? ${link('register', 'Create account')}</div>
        <div class="auth-help">${link('recovery', 'Recover access')}</div>`,
   )
+function finishLogin(registering = false) {
+  const account = user()
+  if (registering) delete account.localPin
+  if (!validPin(account.localPin)) {
+    account.locationPending = registering ? 'register' : 'login'
+    return go('location')
+  }
+  delete account.locationPending
+  go(s.cart.length ? 'bag' : 'account', 'Signed in')
+}
+pages.location = () => {
+  const account = user()
+  const pin = validPin(account.localPin) ? account.localPin : ''
+  const pending = account.locationPending
+  const title =
+    pending === 'register' ? 'Finish registration' : pending ? 'Where in Bengaluru?' : 'Your neighbourhood'
+  return `<section class="location-card">
+ <div class="pin-symbol"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg></div>
+ <h1>${title}</h1>
+ <p>Enter your PIN code to see items from your neighbourhood first.</p>
+ ${form(
+   'location',
+   input(
+     'localPin',
+     'Bengaluru PIN code',
+     pin,
+     'type="text" inputmode="numeric" autocomplete="postal-code" maxlength="6" placeholder="6-digit PIN code" aria-describedby="pin-result" aria-required="true"',
+   ) +
+     '<div id="pin-result" aria-live="polite">' +
+     (pin ? areas[pin] + ', Bengaluru' : '') +
+     '</div>' +
+     '<details class="pin-options"><summary>Find your demo PIN code</summary>' +
+     Object.entries(areas)
+       .map(([code, area]) => btn('choosePin:' + code, area + ' · ' + code, 'tile'))
+       .join('') +
+     '</details>' +
+     '<small>This only changes your feed. Choose your delivery address at checkout.</small>',
+   pending ? 'Continue' : 'Save location',
+   pending ? btn('logout', 'Sign out', 'plain') : link('account', 'Cancel', 'plain'),
+ )}
+ </section>`
+}
+function updatePin(field) {
+  const value = field.value.trim()
+  const result = document.querySelector('#pin-result')
+  field.form.querySelector('[role=alert]').textContent = ''
+  result.textContent = validPin(value) ? areas[value] + ', Bengaluru' : ''
+  field.removeAttribute('aria-invalid')
+}
+document.addEventListener('input', (e) => {
+  if (e.target.name === 'localPin') updatePin(e.target)
+})
+actions.choosePin = (pin) => {
+  const field = document.querySelector('[name=localPin]')
+  field.value = pin
+  updatePin(field)
+  field.form.querySelector('details').open = false
+  field.focus()
+}
+forms.location = (f) => {
+  const field = document.querySelector('[name=localPin]')
+  if (!validPin(f.localPin)) {
+    field.setAttribute('aria-invalid', 'true')
+    field.focus()
+    return !f.localPin
+      ? 'Enter your PIN code.'
+      : !/^\d{6}$/.test(f.localPin)
+        ? 'Enter a six-digit PIN code.'
+        : 'This PIN is outside our demo area. Choose a listed Bengaluru PIN.'
+  }
+  const account = user()
+  const pending = account.locationPending
+  account.localPin = f.localPin
+  delete account.locationPending
+  go(pending && s.cart.length ? 'bag' : 'home', areas[f.localPin] + ' selected')
+}
 actions.sampleLogin = () => {
   s.actor = 0
   s.role = 'Buyer'
-  go(s.cart.length ? 'bag' : 'account', 'Signed in to the demo account')
+  finishLogin()
 }
 forms.login = (f) => {
   if (!contacts().includes(f.contact) || f.password !== secret)
     return 'Check the verified contact and password.'
   s.role = 'Buyer'
-  go(s.cart.length ? 'bag' : 'account')
+  finishLogin()
 }
 pages.register = (method = 'email') =>
   authPage(
@@ -162,6 +238,7 @@ forms.otp = (f) => {
     s.role = 'Buyer'
   }
   user()[data.contact.includes('@') ? 'email' : 'mobile'] = data.contact
+  if (mode === 'register') return finishLogin(true)
   go('account', 'Verified successfully')
 }
 pages.forgot = () =>
@@ -204,10 +281,12 @@ pages.account = () =>
     `<p>${user().type} · ${esc(contacts().join(' · '))} · Verified</p>${s.suspended.includes(s.actor) ? panel('Selling suspended', link('help', 'Contact support', 'primary')) : ''}${menu(
       [
         ['orders', 'My orders'],
+        ['library', 'Saved searches & following'],
         ['studio', 'Seller studio'],
         ['inbox', 'Messages and offers'],
         ['payments', 'Payment history'],
         ['profile', 'Profile and verification'],
+        ['location', 'Shopping location' + (areas[user().localPin] ? ' · ' + areas[user().localPin] : '')],
         ['addresses', 'Saved addresses'],
         ['methods', 'Bank and UPI details'],
         ['alerts', 'Notifications'],
@@ -327,24 +406,47 @@ actions.address = (i = 'new') => {
     'Delivery or pickup address',
     form(
       'address:' + i,
-      input('street', 'Flat and street', a.slice(0, -7), 'required list="locations"') +
-        '<datalist id="locations">' +
-        addresses.map((a) => '<option>' + a.slice(0, -7) + '</option>').join('') +
-        '</datalist>' +
-        input('pin', 'PIN code', a.slice(-6), 'required pattern="[1-9][0-9]{5}" inputmode="numeric"') +
-        '<small>Demo coverage · 560, 400 and 110 PIN prefixes.</small>' +
+      select(
+        'locality',
+        'Bengaluru neighbourhood',
+        areaOptions,
+        areaOptions.find((v) => v.endsWith(a.slice(-6))) || areaOptions[0],
+      ) +
+        input(
+          'street',
+          'Flat and street',
+          addresses.includes(a)
+            ? ''
+            : a
+                .replace(new RegExp(', ' + areas[a.slice(-6)] + ', Bengaluru [0-9]{6}$'), '')
+                .replace(/, Bengaluru [0-9]{6}$/, ''),
+          'placeholder="House number and road"',
+        ) +
+        input(
+          'pin',
+          'PIN code',
+          a.slice(-6) || addresses[0].slice(-6),
+          'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"',
+        ) +
+        '<small>Demo pickup and delivery cover the four listed Bengaluru PIN codes.</small>' +
         btn('locate', 'Use sample location', 'plain'),
       'Save address',
     ),
   )
 }
+document.addEventListener('change', (e) => {
+  if (e.target.name === 'locality') dialog.querySelector('[name=pin]').value = e.target.value.slice(-6)
+  if (e.target.name === 'pin' && validPin(e.target.value) && dialog.querySelector('[name=locality]'))
+    dialog.querySelector('[name=locality]').value = areaOptions.find((v) => v.endsWith(e.target.value))
+})
 actions.locate = () => {
-  dialog.querySelector('[name=street]').value = 'Indiranagar, Bengaluru'
+  dialog.querySelector('[name=locality]').value = areaOptions[0]
+  dialog.querySelector('[name=street]').value = '42 Lake Road'
   dialog.querySelector('[name=pin]').value = '560038'
 }
 forms.address = (f, i) => {
-  if (!validPin(f.pin)) return 'No courier available for this PIN.'
-  const a = f.street + ' ' + f.pin
+  if (!validPin(f.pin)) return 'Choose a supported Bengaluru PIN from the neighbourhood list.'
+  const a = [f.street.trim(), areas[f.pin], 'Bengaluru ' + f.pin].filter(Boolean).join(', ')
   user().addresses[i === 'new' ? user().addresses.length : +i] = a
   s.address = a
   if (user().draft) user().draft.origin = a

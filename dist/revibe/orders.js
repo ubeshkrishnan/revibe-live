@@ -1,5 +1,6 @@
 import {
   s,
+  validPin,
   actions,
   forms,
   pages,
@@ -97,16 +98,18 @@ function tracking(o) {
     options.push(['retryDelivery', 'Retry delivery'], ['rto', 'Return to origin'])
   if (o.status === 'Return booked') options.push(['collectReturn', 'Collect return'])
   if (o.status === 'Return in transit') options.push(['deliverReturn', 'Deliver return'])
+  const canSimulate = staff() || owns(o)
+  const canSeeLabel =
+    (o.status === 'Ready for pickup' && (owns(o) || staff())) ||
+    (o.status === 'Return booked' && (buyer(o) || staff()))
   return panel(
     'Parcel ' + o.parcel,
     row(config.courier, o.tracking) +
       '<ol>' +
       o.history.map(([k, t]) => `<li>${k} <small>${date(t)}</small></li>`).join('') +
       '</ol>' +
-      (['Ready for pickup', 'Return booked'].includes(o.status)
-        ? btn('label:' + o.id, 'Packing instructions & label')
-        : '') +
-      (options.length ? '<h4>Simulate courier update</h4>' + buttons(o, options) : ''),
+      (canSeeLabel ? btn('label:' + o.id, 'Packing instructions & label') : '') +
+      (canSimulate && options.length ? '<h4>Simulate courier update</h4>' + buttons(o, options) : ''),
   )
 }
 function controls(o) {
@@ -215,6 +218,8 @@ pages.order = (id) => {
   if (!o || (!staff() && !owns(o) && !buyer(o))) return
   const p = item(o.item)
   const detail =
+    row('Buyer', esc(s.accounts[o.buyer]?.name || '')) +
+    row('Seller', esc(s.accounts[o.seller]?.name || '')) +
     row('Payment ' + o.payment, 'Verified') +
     (o.amount != null ? row('Refund amount', money(o.amount)) : '') +
     row('Listing', p.state) +
@@ -291,6 +296,7 @@ actions.redirect = (id) =>
   )
 let revision
 forms.redirect = (f, id) => {
+  if (!validPin(f.address)) return 'Select a supported Bengaluru address.'
   const o = order(id),
     cost = freight(o.origin, f.address),
     diff = cost - freight(o.origin, o.address)
@@ -312,25 +318,26 @@ forms.redirect = (f, id) => {
   )
 }
 actions.applyAddress = (id) => {
-  const o = order(id),
-    { address, diff } = revision,
+  const o = order(id)
+  if (!o || !revision || !buyer(o) || !before(o)) return
+  const { address, diff } = revision,
     delta = diff > 0 ? diff : diff / 2
-  if (!before(o)) return
-  o.sellerShip = (o.sellerShip ?? o.ship) + Math.min(0, delta)
+  o.sellerShip = round((o.sellerShip ?? o.ship) + Math.min(0, delta))
   o.address = address
   o.total = round(o.total + delta)
   o.ship = round(o.ship + delta)
-  o.net -= Math.min(0, delta)
+  o.net = round(o.net - Math.min(0, delta))
   o.parcel += 'A'
+  revision = null
   notify('Address changed · adjustment ' + money(delta), 'order/' + id)
   go()
 }
 actions.addressCancel = (id) => {
   const o = order(id)
-  if (before(o) && revision.diff > 0) {
-    o.bonus = revision.share
-    cancel(s, o, revision.fee)
-  }
+  if (!o || !revision || !buyer(o) || !before(o) || revision.diff <= 0) return
+  o.bonus = revision.share
+  cancel(s, o, revision.fee)
+  revision = null
   go()
 }
 actions.sellerCancel = (id) =>
@@ -346,7 +353,9 @@ actions.sellerCancel = (id) =>
     ),
   )
 forms.sellerCancel = (f, id) => {
-  order(id).request = f.reason
+  const o = order(id)
+  if (!o || !owns(o) || !before(o) || o.request) return 'Cancellation cannot be requested.'
+  o.request = f.reason
   notify('Cancellation requested', 'order/' + id)
   go()
 }
@@ -418,64 +427,119 @@ export function provider(o, fail = false) {
 }
 const operations = {
   scan: (o) => {
+    if (!staff() && !owns(o)) return
+    const next = stages[stages.indexOf(o.status) + 1]
+    if (!next || (!before(o) && !stages.slice(1, -1).includes(o.status))) return
     const group = s.orders.filter((x) => x.parcel === o.parcel && before(x))
     if (group.some((x) => held(x) || x.request)) return toast('Support review pending')
-    advance(s, o, stages[stages.indexOf(o.status) + 1])
+    advance(s, o, next)
   },
-  miss: (o) => notify('Courier missed collection · support notified', 'order/' + o.id),
-  failed: (o) => advance(s, o, 'Delivery failed'),
-  retryDelivery: (o) => advance(s, o, 'Out for delivery'),
-  rto: (o) => advance(s, o, 'Returned to origin'),
-  wait: (o) => notify('Waiting for seller · cancellation remains available until ready', 'order/' + o.id),
+  miss: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Ready for pickup') return
+    notify('Courier missed collection · support notified', 'order/' + o.id)
+  },
+  failed: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Out for delivery') return
+    advance(s, o, 'Delivery failed')
+  },
+  retryDelivery: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Delivery failed') return
+    advance(s, o, 'Out for delivery')
+  },
+  rto: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Delivery failed') return
+    advance(s, o, 'Returned to origin')
+  },
+  wait: (o) => {
+    if (!buyer(o)) return
+    notify('Waiting for seller · cancellation remains available until ready', 'order/' + o.id)
+  },
   lateCancel: (o) => {
-    if (o.late && o.status === 'Seller processing') cancel(s, o)
+    if (buyer(o) && o.late && o.status === 'Seller processing') cancel(s, o)
   },
   approveCancel: (o) => {
-    if (!staff() || !before(o)) return
+    if (!staff() || !before(o) || !o.request) return
     o.charges = o.rates.cancel
     delete o.request
     cancel(s, o)
   },
-  denyCancel: (o) => delete o.request,
-  release: (o) => (o.cleared = true),
-  releasePay: (o) => (o.payout = 'Requested'),
+  denyCancel: (o) => {
+    if (!staff() || !o.request) return
+    delete o.request
+  },
+  release: (o) => {
+    if (!staff() || !held(o)) return
+    o.cleared = true
+  },
+  releasePay: (o) => {
+    if (!staff() || o.payout !== 'Under review') return
+    o.payout = 'Requested'
+  },
   clearFee: (o) => {
-    s.debts[o.seller] = round(s.debts[o.seller] - o.due)
+    if (!owns(o) || !o.due) return
+    s.debts[o.seller] = Math.max(0, round((s.debts[o.seller] || 0) - o.due))
     o.clearedFee = o.due
     delete o.due
     notify('Outstanding fee paid', 'order/' + o.id)
   },
   acceptItem: (o) => {
-    if (o.status === 'Buyer inspection') complete(s, o)
+    if (buyer(o) && o.status === 'Buyer inspection') complete(s, o)
   },
   preference: (o) => {
-    if (o.status === 'Buyer inspection') preference(s, o)
+    if (buyer(o) && o.status === 'Buyer inspection') preference(s, o)
   },
-  fault: (o) => fault(s, o),
-  payFault: (o) => prepare(s, o),
-  deny: (o) => complete(s, o),
-  investigate: (o) => (o.investigating = true),
-  confirmMissing: (o) => refund(s, o),
-  emptyRefund: (o) => refund(s, o),
-  extend: (o) => (o.extended = true),
+  fault: (o) => {
+    if (staff() && o.status === 'Claim review') fault(s, o)
+  },
+  payFault: (o) => {
+    if (owns(o) && o.status === 'Seller payment due') prepare(s, o)
+  },
+  deny: (o) => {
+    if (staff() && ['Claim review', 'Disputed'].includes(o.status)) complete(s, o)
+  },
+  investigate: (o) => {
+    if (staff() && o.status === 'Claim review' && o.reason === missing) o.investigating = true
+  },
+  confirmMissing: (o) => {
+    if (staff() && o.status === 'Claim review' && o.reason === missing) refund(s, o)
+  },
+  emptyRefund: (o) => {
+    if (staff() && o.status === 'Claim review' && o.reason === emptyClaim) refund(s, o)
+  },
+  extend: (o) => {
+    if (buyer(o) && o.status === 'Prepare return' && !o.extended) o.extended = true
+  },
   readyReturn: (o) => {
-    if (o.status === 'Prepare return') reverse(s, o)
+    if (buyer(o) && o.status === 'Prepare return') reverse(s, o)
   },
   collectReturn: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Return booked') return
     o.tracking = 'Return in transit'
     change(s, o, o.tracking)
   },
   deliverReturn: (o) => {
+    if ((!staff() && !owns(o)) || o.status !== 'Return in transit') return
     o.tracking = 'Returned'
     change(s, o, 'Seller inspection')
   },
-  receive: (o) => returned(s, o),
-  resolveBuyer: (o) => returned(s, o),
-  provider: (o) => provider(o),
-  failPayout: (o) => provider(o, true),
+  receive: (o) => {
+    if (owns(o) && o.status === 'Seller inspection') returned(s, o)
+  },
+  resolveBuyer: (o) => {
+    if (staff() && o.status === 'Disputed') returned(s, o)
+  },
+  provider: (o) => {
+    if (admin() || (o.refund === 'Pending' && buyer(o)) || (o.payout === 'Requested' && owns(o)))
+      provider(o)
+  },
+  failPayout: (o) => {
+    if ((admin() || owns(o)) && o.payout === 'Requested') provider(o, true)
+  },
 }
 for (const [k, fn] of Object.entries(operations))
   actions[k] = (id) => {
-    fn(order(id))
+    const o = order(id)
+    if (!o) return
+    fn(o)
     go()
   }

@@ -24,7 +24,8 @@ export const config = {
   sms: false,
   courier: 'Demo Express',
   gateway: 'Demo Pay',
-  zones: { 560: 0, 400: 40, 110: 80 },
+  // Prefixes keep old order quotes readable. New addresses use city.js.
+  zones: { 560038: 0, 560034: 40, 560041: 20, 560050: 60, 560: 0, 400: 40, 110: 80 },
   pack: 24,
   inspect: 24,
   response: 24,
@@ -37,6 +38,7 @@ export const hour = 3600000,
   round = (n) => Math.round(n * 100) / 100
 export function allocate(sum, prices) {
   const total = prices.reduce((a, b) => a + b, 0)
+  if (!total) return prices.map((_, i) => (i === 0 ? round(sum) : 0))
   let acc = 0
   return prices.map((price) => {
     const before = round((sum * acc) / total)
@@ -45,10 +47,45 @@ export function allocate(sum, prices) {
   })
 }
 export function freight(origin, address) {
-  const zone = (a) => config.zones[a.slice(-6, -3)]
+  const zone = (a) => config.zones[a.slice(-6)] ?? config.zones[a.slice(-6, -3)] ?? 0
   return config.freight + Math.abs(zone(origin) - zone(address))
 }
 export const buyerFee = (price) => round(Math.max(price * config.fee, config.min) / 2)
+export const MINIMUM_PRICE_MESSAGE =
+  'Your selling price must be higher than the estimated deductions.'
+export const parsePrice = (raw) => {
+  const n = Number(raw)
+  return raw !== '' && raw != null && Number.isFinite(n) && n > 0 ? round(n) : 0
+}
+export function sellerEstimate(rawPrice, origin, destination = origin) {
+  const price = parsePrice(rawPrice)
+  const cost = freight(origin, destination)
+  const base = round(cost / 2 + round((cost * config.insurance) / 2))
+  const minFeeShare = round(config.min / 2)
+  const rateShare = config.fee / 2
+  const breakEven = Math.max(base + minFeeShare, rateShare < 1 ? base / (1 - rateShare) : base + minFeeShare)
+  let minPrice = Math.floor(breakEven) + 1
+  while (quote([{ price: minPrice, origin }], destination)[0].net <= 0) minPrice += 1
+  const [line] = quote([{ price, origin }], destination)
+  const deductions = round(line.ship + line.insurance + line.fee)
+  const earnings = round(price - deductions)
+  return {
+    price,
+    ship: line.ship,
+    insurance: line.insurance,
+    fee: line.fee,
+    deductions,
+    earnings,
+    minPrice,
+    valid: price > 0 && earnings > 0,
+  }
+}
+export function validateSellerPrice(rawPrice, origin, destination = origin) {
+  const est = sellerEstimate(rawPrice, origin, destination)
+  if (!est.price) return { ...est, error: 'Enter a valid selling price.' }
+  if (est.earnings <= 0) return { ...est, error: MINIMUM_PRICE_MESSAGE }
+  return { ...est, error: null }
+}
 export function quote(items, address, code = '') {
   const prices = items.map((p) => p.agreed ?? p.price),
     sum = prices.reduce((a, b) => a + b, 0)
@@ -134,6 +171,7 @@ export function checkout(s, lines, payment, buyer = s.actor) {
   return created
 }
 export function complete(s, o) {
+  if (!o || o.status === 'Completed') return
   if (o.buyer === 0) s.first ??= now(s)
   else s.accounts[o.buyer].first ??= now(s)
   o.payout = s.suspended.includes(o.seller) ? 'Under review' : 'Requested'
@@ -141,18 +179,21 @@ export function complete(s, o) {
   note(s, 'Payout ' + o.payout, 'order/' + o.id, o.seller)
 }
 export function refund(s, o, amount = o.total, status = 'Refund requested') {
-  o.amount = round(amount)
+  o.amount = round(Math.max(0, amount))
   o.refund = 'Pending'
   o.payout = o.bonus ? (s.suspended.includes(o.seller) ? 'Under review' : 'Requested') : 'Not due'
   change(s, o, status)
 }
 export function cancel(s, o, fee = 0) {
+  if (!o || o.status === 'Cancelled') return
   const p = s.items.find((x) => x.id === o.item)
-  p.state = 'Closed'
-  p.paid = false
-  s.offers
-    .filter((a) => a.item === p.id && ['Accepted', 'On hold'].includes(a.state))
-    .forEach((a) => (a.state = 'Closed'))
+  if (p) {
+    p.state = 'Closed'
+    p.paid = false
+    s.offers
+      .filter((a) => a.item === p.id && ['Accepted', 'On hold'].includes(a.state))
+      .forEach((a) => (a.state = 'Closed'))
+  }
   o.tracking = 'Cancelled'
   delete o.due
   refund(s, o, o.total - fee, 'Cancelled')

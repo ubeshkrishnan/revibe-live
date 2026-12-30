@@ -1,3 +1,4 @@
+import { neighbourhood } from './city.js'
 import {
   s,
   $,
@@ -18,6 +19,7 @@ import {
   empty,
   item,
   order,
+  guest,
   user,
   name,
   smallItem,
@@ -32,22 +34,24 @@ import {
 import { config, round, quote, checkout } from './rules.js'
 
 import { purchasable } from './market.js'
-const address = () => s.address || user().addresses[0]
+const address = () => (user().addresses.includes(s.address) ? s.address : user().addresses[0])
+const notOwn = (p) => guest() || p.seller !== s.actor
 const selected = () =>
-  s.cart.map(item).filter((p) => !s.skip.includes(p.id) && purchasable(p) && p.seller !== s.actor)
+  s.cart.map(item).filter((p) => !s.skip.includes(p.id) && purchasable(p) && notOwn(p))
 const lines = () => quote(selected(), address(), s.code)
 const sum = (rows, key) => round(rows.reduce((a, b) => a + b[key], 0))
-function totals(rows) {
+function totals(rows, final = false) {
   return panel(
-    'Price details',
+    final ? 'Final price details (50:50 split)' : 'Estimated price details',
     row('Items', money(sum(rows, 'price'))) +
       row('Platform discount', '−' + money(sum(rows, 'discount'))) +
-      row('Your shipping share', money(sum(rows, 'ship'))) +
-      row('Your insurance share', money(sum(rows, 'insurance'))) +
-      row('Your transaction fees', money(sum(rows, 'fee'))) +
+      row('Your shipping share (50%)', money(sum(rows, 'ship'))) +
+      (sum(rows, 'insurance') > 0 ? row('Your insurance share (50%)', money(sum(rows, 'insurance'))) : '') +
+      row('Your platform fee share (50%)', money(sum(rows, 'fee'))) +
       '<hr>' +
       row('Total', money(sum(rows, 'total'))) +
       '<small>' +
+      (final ? 'Final charges calculated using actual courier zones. ' : 'Estimated charges. ') +
       terms +
       '</small>',
   )
@@ -57,7 +61,7 @@ function groups(rows, bag = false) {
     .map((group) => {
       const a = group[0]
       return panel(
-        name(a.seller) + ' · ' + esc(a.origin),
+        name(a.seller) + ' · ' + neighbourhood(a.origin) + ', Bengaluru',
         group
           .map(
             (o) =>
@@ -76,17 +80,22 @@ function groups(rows, bag = false) {
 }
 pages.bag = () => {
   const list = s.cart.map(item),
-    valid = list.filter((p) => purchasable(p) && p.seller !== s.actor),
+    valid = list.filter((p) => purchasable(p) && notOwn(p)),
     rows = lines()
   return page(
     'Shopping bag',
     list.length
       ? `<div class="columns"><div>${groups(quote(valid, address()), true)}${list
           .filter((p) => !valid.includes(p))
-          .map((p) => panel('Unavailable', smallItem(p) + btn('remove:' + p.id, 'Remove')))
+          .map((p) =>
+            panel(
+              !guest() && p?.seller === s.actor ? 'Your listing' : 'Unavailable',
+              smallItem(p) + btn('remove:' + p.id, 'Remove'),
+            ),
+          )
           .join(
             '',
-          )}</div><div>${totals(rows)}${rows.length ? link('delivery', 'Checkout ' + icon('arrow-right'), 'primary sticky') : 'Select an available item'}</div></div>`
+          )}</div><div>${totals(rows)}${rows.length ? link(guest() ? 'login' : 'delivery', (guest() ? 'Sign in to checkout ' : 'Checkout ') + icon('arrow-right'), 'primary sticky') : 'Select an available item'}</div></div>`
       : empty('Your bag is empty.'),
     true,
   )
@@ -99,15 +108,16 @@ actions.remove = (id) => {
 pages.delivery = () =>
   page(
     'Delivery address',
-    form(
-      'delivery',
-      select('address', 'Choose address', user().addresses, address()) +
-        btn('address', 'Add address', 'plain'),
-      'Calculate shipping',
-    ),
+    '<p>Local delivery in Bengaluru · Demo PIN coverage</p>' +
+      form(
+        'delivery',
+        select('address', 'Choose address', user().addresses, address()) +
+          btn('address', 'Add address', 'plain'),
+        'Calculate shipping',
+      ),
   )
 forms.delivery = (f) => {
-  if (!validPin(f.address)) return 'PIN unavailable'
+  if (!validPin(f.address)) return 'Select a supported Bengaluru address.'
   s.address = f.address
   go('review')
 }
@@ -122,7 +132,7 @@ pages.review = () =>
             'Apply coupon',
           )
         : '') +
-      totals(lines()) +
+      totals(lines(), true) +
       link('payment', 'Continue to payment', 'primary sticky'),
   )
 forms.coupon = (f) => {
@@ -136,7 +146,7 @@ pages.payment = () => {
   snapshot = JSON.stringify(lines())
   return page(
     'Payment',
-    totals(lines()) +
+    totals(lines(), true) +
       form(
         'pay',
         select('method', 'Payment method', ['UPI', 'Card', ...(config.netBanking ? ['Net banking'] : [])]) +
@@ -166,9 +176,23 @@ document.addEventListener('change', (e) => {
 })
 function verify(pay) {
   if (pay.result === 'Verified') return
+  const liveItems = pay.rows.map((o) => item(o.item))
   if (
     !pay.rows.every(
-      (o) => purchasable(item(o.item)) && (item(o.item).agreed ?? item(o.item).price) === o.price,
+      (o, i) => purchasable(liveItems[i]) && (liveItems[i].agreed ?? liveItems[i].price) === o.price,
+    )
+  ) {
+    pay.result = 'Exception'
+    return
+  }
+  const recalculated = quote(liveItems, pay.rows[0].address, pay.code || '')
+  if (
+    recalculated.some(
+      (r, i) =>
+        r.ship !== pay.rows[i].ship ||
+        r.insurance !== pay.rows[i].insurance ||
+        r.fee !== pay.rows[i].fee ||
+        r.total !== pay.rows[i].total,
     )
   ) {
     pay.result = 'Exception'
@@ -181,6 +205,7 @@ function verify(pay) {
   notify('Payment verified · ' + pay.id, 'receipt/' + pay.id)
 }
 forms.pay = async (f) => {
+  if (!validPin(address())) return 'Select a supported Bengaluru address.'
   const rows = lines()
   if (!['Buyer', 'Seller'].includes(s.role) || !rows.length || snapshot !== JSON.stringify(rows))
     return 'Your bag changed. Review it again.'
@@ -193,6 +218,7 @@ forms.pay = async (f) => {
     id: 'RV' + ++s.seq,
     result: 'Pending',
     method: f.method,
+    code: s.code || '',
     rows,
     total: sum(rows, 'total'),
   }
@@ -217,20 +243,26 @@ pages.payments = () =>
 pages.receipt = (id) => {
   const p = s.payments.find((p) => p.id === id)
   if (!p || (!['Support', 'Admin'].includes(s.role) && (p.buyer ?? 0) !== s.actor)) return
+  const action =
+    p.result === 'Pending' && s.role !== 'Support'
+      ? btn('checkPay:' + id, 'Recheck provider', 'primary')
+      : p.result === 'Failed'
+        ? link('payment', 'Retry payment', 'primary')
+        : p.result === 'Exception'
+          ? link('help', 'Contact support', 'primary')
+          : ''
+  const orders =
+    p.result === 'Verified'
+      ? s.orders
+          .filter((o) => o.payment === id)
+          .map((o) => link('order/' + o.id, 'Order #' + o.id + ' · ' + o.status, 'tile'))
+          .join('')
+      : ''
   return page(
     p.result === 'Verified' ? 'Order confirmed' : 'Payment ' + p.result,
     panel(p.id, row(p.method, money(p.total)) + row(config.gateway, p.result)) +
-      (p.result === 'Pending' && s.role !== 'Support'
-        ? btn('checkPay:' + id, 'Recheck provider', 'primary')
-        : p.result === 'Failed'
-          ? link('payment', 'Retry payment', 'primary')
-          : p.result === 'Exception'
-            ? link('help', 'Contact support', 'primary')
-            : s.orders
-                .filter((o) => o.payment === id)
-                .map((o) => link('order/' + o.id, 'Order #' + o.id + ' · ' + o.status, 'tile'))
-                .join('')) +
-      link('orders', 'My orders', 'plain'),
+      orders +
+      `<div class="wrap" style="gap:16px;margin-top:16px">${action}${link('orders', 'My orders', 'plain')}</div>`,
   )
 }
 actions.checkPay = (id) => {

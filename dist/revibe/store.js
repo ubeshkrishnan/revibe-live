@@ -1,30 +1,37 @@
 import { checkout, quote, hour, now, complete, advance } from './rules.js'
 export const names = ['Kayalvizhi', 'Thenmozhi', 'Nila Aadai', 'Kavin']
-export const addresses = ['Indiranagar, Bengaluru 560038', 'Bandra, Mumbai 400050', 'Hauz Khas, Delhi 110016']
+import { addresses, localOrigin, migrateCity } from './city.js'
+export { addresses }
 export const conditions = ['Used', 'Unworn', 'Original tags', 'New retail stock']
 export const types = ['Individual', 'Reseller', 'Boutique', 'Individual']
 export function catalogItems(rows) {
-  return rows.map(([image, brand, title, price, category, kind, color, size, owner], i) => ({
-    id: i + 1,
-    photos: [typeof image === 'number' ? '../fashion/' + image + '.jpg' : image],
-    brand,
-    title,
-    price,
-    category,
-    kind,
-    color,
-    size,
-    seller: owner ?? [1, 2, 1, 1, 3, 2, 3, 2, 3, 1, 2, 1, 3, 2, 1, 1, 1, 2, 3, 1, 2, 3][i],
-    origin: addresses[i === 3 ? 1 : 0],
-    condition: conditions[i % 4],
-    state: 'Active',
-  }))
+  return rows.map(([image, brand, title, price, category, kind, color, size, owner, likes, group], i) => {
+    const seller = owner ?? [1, 2, 1, 1, 3, 2, 3, 2, 3, 1, 2, 1, 3, 2, 1, 1, 1, 2, 3, 1, 2, 3][i]
+    return {
+      id: i + 1,
+      likes: likes ?? (i * 13 + 8) % 71,
+      group,
+      photos: [typeof image === 'number' ? '../fashion/' + image + '.jpg' : image],
+      brand,
+      title,
+      price,
+      category,
+      kind,
+      color,
+      size,
+      seller,
+      origin: localOrigin(seller, i + 1),
+      condition: conditions[i % 4],
+      state: 'Active',
+    }
+  })
 }
 export function seed(rows) {
   const items = catalogItems(rows)
   const s = {
     items,
     tamilDemoNames: true,
+    bengaluruDemo: true,
     role: 'Buyer',
     actor: 0,
     shop: 1,
@@ -44,7 +51,7 @@ export function seed(rows) {
     accounts: names.map((name, i) => ({
       name,
       type: types[i],
-      addresses: addresses.slice(0, 2),
+      addresses: [...new Set([localOrigin(i, 0), ...addresses])],
       methods: i ? ['UPI •••• 42'] : [],
       push: true,
       mail: true,
@@ -90,7 +97,7 @@ export function save(s) {
 }
 // Only migrate the original sample identities. Keep edited profiles and their orders.
 export function read() {
-  const state = JSON.parse(localStorage.getItem(key) || 'null')
+  const state = migrateCity(JSON.parse(localStorage.getItem(key) || 'null'))
   if (!state || state.tamilDemoNames) return state
   const previous = ['Anika Rao', 'Mira Kapoor', 'Studio Nila', 'Kabir Shah']
   state.accounts.forEach((account, i) => {
