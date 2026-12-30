@@ -1,4 +1,4 @@
-﻿.shop-head {
+.shop-head {
   background: white;
   position: sticky;
   top: 0;
@@ -181,7 +181,7 @@ body .shop-head .bar #search {
   gap: 8px;
 }
 .hero.slide0 {
-  background: #e7dacc url(wardrobe.jpg) center center/cover;
+  background: #e7dacc url(wardrobe.webp) center center/cover;
 }
 .hero:after {
   display: none;
