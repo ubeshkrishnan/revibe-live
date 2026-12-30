@@ -1941,12 +1941,57 @@ dialog:has(.zoom) {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(140px, 175px) minmax(160px, 195px) auto;
   align-items: end;
-  gap: 12px;
-  margin: 0 0 18px;
-  padding: 14px 16px;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
   background: var(--wash);
   border: 1px solid var(--line);
   border-radius: 10px;
+}
+#ops-results,
+.ops-section {
+  display: grid;
+  gap: 8px;
+}
+#ops-results .panel,
+.ops-section .panel {
+  padding: 12px 16px;
+  margin: 0;
+  border-radius: 10px;
+}
+#ops-results .panel h3,
+.ops-section .panel h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+#ops-results .panel .mini {
+  margin: 4px 0;
+  gap: 10px;
+  font-size: 14px;
+}
+#ops-results .panel .mini img {
+  width: 50px;
+  height: 52px;
+  border-radius: 7px;
+}
+#ops-results .panel .row {
+  margin: 4px 0 0;
+  min-height: 0;
+  font-size: 13.5px;
+}
+#ops-results .panel p {
+  margin: 6px 0;
+  font-size: 13.5px;
+}
+#ops-results .panel .plain,
+#ops-results .panel .secondary {
+  min-height: 34px;
+  font-size: 13px;
+}
+#ops-results .panel .tile {
+  min-height: 40px;
+  padding: 6px 0;
+  font-size: 13.5px;
 }
 .ops-field {
   display: grid;
